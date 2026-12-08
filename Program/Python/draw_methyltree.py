@@ -4,6 +4,7 @@ import os
 import tempfile
 import typing
 import zipfile
+
 import anndata
 import matplotlib
 import matplotlib.colors
@@ -15,10 +16,13 @@ import scipy.stats
 import seaborn
 import statannotations.Annotator
 import tqdm
+
 import notebook_pdf
 import step00
 
 metric_list = ["accuracy", "continuity"]
+pair_order = ["Different clone", "Same clone"]
+pair_marker_size = 5
 
 
 def exclude_label(exclude: str) -> str:
@@ -26,26 +30,35 @@ def exclude_label(exclude: str) -> str:
 
 
 def cell_clone_labels(clones: pandas.Series, min_clone_size: int = 2) -> typing.List[str]:
-    labels = clones.astype(str)
-    labels = labels.where(~labels.str.contains("nan", regex=False), "nan")
+    labels = clones.astype(dtype=str)
+    labels = labels.where(cond=~labels.str.contains(pat="nan", regex=False), other="nan")
     counts = labels.value_counts()
-    labels = labels.where((labels == "nan") | (labels.map(counts) >= min_clone_size), "nan")
+    labels = labels.where(cond=(labels == "nan") | (labels.map(arg=counts) >= min_clone_size), other="nan")
     return labels.tolist()
 
 
-def mantel_spearman_pvalue(matrix_a: numpy.ndarray, matrix_b: numpy.ndarray, permutations: int, seed: int) -> float:
-    upper = numpy.triu_indices_from(matrix_a, k=1)
-    rank_a = numpy.zeros(matrix_a.shape, dtype=float)
-    rank_a[upper] = scipy.stats.rankdata(matrix_a[upper])
-    rank_a = rank_a + rank_a.T
-    rank_b = scipy.stats.rankdata(matrix_b[upper])
-    observed = abs(numpy.corrcoef(rank_a[upper], rank_b)[0, 1])
+def spearman_label(data: pandas.DataFrame) -> str:
+    if len(data) < 3:
+        return f"Spearman r not computed (n={len(data)})"
+    correlation, p_value = scipy.stats.spearmanr(a=data["Shared regions"], b=data["Corrected similarity"])
+    if numpy.isnan(p_value):
+        return f"Spearman r not computed (n={len(data)})"
+    return f"Spearman r={correlation:.3f}, p={step00.pvalue_format(p_value=p_value)}"
 
-    generator = numpy.random.default_rng(seed)
+
+def mantel_spearman_pvalue(matrix_a: numpy.ndarray, matrix_b: numpy.ndarray, permutations: int, seed: int) -> float:
+    upper = numpy.triu_indices_from(arr=matrix_a, k=1)
+    rank_a = numpy.zeros(shape=matrix_a.shape, dtype=float)
+    rank_a[upper] = scipy.stats.rankdata(a=matrix_a[upper])
+    rank_a = rank_a + rank_a.T
+    rank_b = scipy.stats.rankdata(a=matrix_b[upper])
+    observed = abs(numpy.corrcoef(x=rank_a[upper], y=rank_b)[0, 1])
+
+    generator = numpy.random.default_rng(seed=seed)
     count = 0
-    for _ in tqdm.trange(permutations, postfix=step00.main_file()):
-        permutation = generator.permutation(matrix_a.shape[0])
-        if abs(numpy.corrcoef(rank_a[permutation][:, permutation][upper], rank_b)[0, 1]) >= observed:
+    for _ in tqdm.tqdm(iterable=range(permutations), postfix=step00.main_file()):
+        permutation = generator.permutation(x=matrix_a.shape[0])
+        if abs(numpy.corrcoef(x=rank_a[permutation][:, permutation][upper], y=rank_b)[0, 1]) >= observed:
             count += 1
     return (count + 1) / (permutations + 1)
 
@@ -63,7 +76,7 @@ if __name__ == "__main__":
     step00.check_suffix(filename=args.output, suffixes={".zip"})
     assert (args.permutations > 0), "Permutations must be positive!!"
 
-    notebook = notebook_pdf.Notebook(title="Draw MethylTree", script=__file__, packages=("anndata", "matplotlib", "numpy", "pandas", "scipy", "seaborn", "statsmodels"))
+    notebook = notebook_pdf.Notebook(title="Draw MethylTree", script=__file__, packages=("anndata", "matplotlib", "numpy", "pandas", "scipy", "seaborn", "statannotations", "statsmodels"))
 
     with notebook.cell(title="Read MethylTree results"):
         adatas: typing.List[anndata.AnnData] = list()
@@ -122,7 +135,7 @@ if __name__ == "__main__":
                 upper = numpy.triu_indices_from(arr=shared_sites.to_numpy(), k=1)
 
                 heatmaps = [("Similarity", similarity, "viridis", numpy.percentile(a=similarity.to_numpy().flatten(), q=40), numpy.percentile(a=numpy.triu(m=similarity.to_numpy(), k=1), q=99), "Corrected similarity"), ("SharedSites", shared_sites, "Blues", 0, numpy.percentile(a=shared_sites.to_numpy()[upper], q=99), "Shared covered regions")]
-                for heatmap_name, heatmap_data, heatmap_cmap, heatmap_vmin, heatmap_vmax, colorbar_label in tqdm.tqdm(heatmaps, postfix=step00.main_file()):
+                for heatmap_name, heatmap_data, heatmap_cmap, heatmap_vmin, heatmap_vmax, colorbar_label in tqdm.tqdm(iterable=heatmaps, postfix=step00.main_file()):
                     fig, ax = matplotlib.pyplot.subplot_mosaic(mosaic=[["Legend", ".", "Horizontal_Color", "."], ["Legend", "Vertical_Color", "Heatmap", "Colorbar"]], figsize=(35, 25), width_ratios=[6, 1, 24, 1], height_ratios=[1, 24])
                     seaborn.heatmap(data=heatmap_data, vmin=heatmap_vmin, vmax=heatmap_vmax, cmap=heatmap_cmap, cbar=True, cbar_ax=ax["Colorbar"], xticklabels=False, yticklabels=False, rasterized=True, ax=ax["Heatmap"])
                     ax["Heatmap"].set_xlabel(xlabel=f"Cells (n={len(order)})")
@@ -144,47 +157,53 @@ if __name__ == "__main__":
                 pair_data = pandas.DataFrame(data={"Shared regions": shared_sites.to_numpy()[upper], "Corrected similarity": similarity.to_numpy()[upper], "Pair": numpy.where((codes[upper[0]] > 0) & (codes[upper[0]] == codes[upper[1]]), "Same clone", "Different clone")})
                 pair_inputs.append((individual, name, pair_data, shared_sites.to_numpy(), similarity.to_numpy()))
 
-        with notebook.cell(title="Shared covered regions vs corrected similarity", note=f"Spearman p-value treats cell pairs as independent; Mantel p-value permutes cells ({args.permutations} permutations)."):
+        with notebook.cell(title="Shared covered regions vs corrected similarity", note=f"Scatter: Spearman over all cell pairs. Regression: Spearman over same-clone pairs only; n in the legend counts cell pairs. Spearman p-values treat cell pairs as independent; the Mantel p-value permutes cells over all pairs ({args.permutations} permutations)."):
             for individual, name, pair_data, shared_matrix, similarity_matrix in tqdm.tqdm(iterable=pair_inputs, postfix=step00.main_file()):
-                correlation, p_value = scipy.stats.spearmanr(a=pair_data["Shared regions"], b=pair_data["Corrected similarity"])
+                pair_counts = pair_data["Pair"].value_counts()
+                all_pairs_label = spearman_label(data=pair_data)
+                same_clone_label = spearman_label(data=pair_data.loc[(pair_data["Pair"] == "Same clone")])
                 mantel_p_value = mantel_spearman_pvalue(matrix_a=shared_matrix, matrix_b=similarity_matrix, permutations=args.permutations, seed=42)
-                print(name, "pairs:", pair_data["Pair"].value_counts().to_dict(), "/ Spearman r:", f"{correlation:.3f}", "/ p-value", step00.pvalue_format(p_value=p_value), "/ Mantel p:", step00.pvalue_format(p_value=mantel_p_value))
+                print(name, "pairs:", pair_counts.to_dict(), "/ All pairs:", all_pairs_label, "/ Same clone:", same_clone_label, "/ Mantel p:", step00.pvalue_format(p_value=mantel_p_value))
 
                 fig, ax = matplotlib.pyplot.subplots(figsize=(18, 18))
                 seaborn.regplot(data=pair_data, x="Shared regions", y="Corrected similarity", color=palette[individual], fit_reg=True, robust=True, scatter_kws=dict(s=40, linewidth=0, rasterized=True), ax=ax)
-                matplotlib.pyplot.text(x=numpy.median(a=pair_data["Shared regions"]), y=numpy.median(a=pair_data["Corrected similarity"]), s=f"Spearman r={correlation:.3f}, p={step00.pvalue_format(p_value=p_value)}", color="black", path_effects=step00.path_effects, fontsize="x-small", horizontalalignment="center", verticalalignment="center")
+                ax.text(x=0.5, y=0.5, s=all_pairs_label, transform=ax.transAxes, color="black", path_effects=step00.path_effects, fontsize="x-small", horizontalalignment="center", verticalalignment="center")
                 matplotlib.pyplot.tight_layout()
                 step00.save_figure(fig=fig, name=f"{directory}/{name}-SharedSites-Similarity-Scatter", figure_list=figure_list)
 
-                g = seaborn.lmplot(data=pair_data, x="Shared regions", y="Corrected similarity", hue="Pair", hue_order=["Different clone", "Same clone"], palette={"Different clone": step00.missing_color, "Same clone": palette[individual]}, height=18, aspect=1, legend=True, facet_kws={"legend_out": False}, scatter=True, fit_reg=True, robust=True, scatter_kws=dict(s=5))
-                g.ax.text(x=0.5, y=0.5, s=f"Spearman r={correlation:.3f}, p={step00.pvalue_format(p_value=p_value)}", transform=g.ax.transAxes, color="black", path_effects=step00.path_effects, fontsize="x-small", horizontalalignment="center", verticalalignment="center")
+                g = seaborn.lmplot(data=pair_data, x="Shared regions", y="Corrected similarity", hue="Pair", hue_order=pair_order, palette={"Different clone": step00.missing_color, "Same clone": palette[individual]}, height=18, aspect=1, legend=True, facet_kws={"legend_out": False}, scatter=True, fit_reg=True, robust=True, scatter_kws=dict(s=pair_marker_size))
+                for handle in g.legend.legend_handles:
+                    handle.set_sizes(sizes=[10 * pair_marker_size])
+                for text in g.legend.get_texts():
+                    text.set_text(s=f"{text.get_text()} (n={pair_counts.get(key=text.get_text(), default=0)})")
+                g.ax.text(x=0.5, y=0.5, s=f"Same clone: {same_clone_label}", transform=g.ax.transAxes, color="black", path_effects=step00.path_effects, fontsize="x-small", horizontalalignment="center", verticalalignment="center")
                 step00.save_figure(fig=g.figure, name=f"{directory}/{name}-SharedSites-Similarity-Regression", figure_list=figure_list)
 
-        with notebook.cell(title="Observed vs Random"):
-            for metric in tqdm.tqdm(metric_list, postfix=step00.main_file()):
+        with notebook.cell(title="Observed vs Random", note="Mann-Whitney U test per individual without multiple-comparison correction."):
+            for metric in tqdm.tqdm(iterable=metric_list, postfix=step00.main_file()):
                 observed_data = clone_data[[step00.sample_column, "Exclude", "clone", "clone_size", metric]].assign(Type="Observed")
                 random_data = clone_data[[step00.sample_column, "Exclude", "clone", "clone_size", f"random_{metric}"]].rename(columns={f"random_{metric}": metric}).assign(Type="Random")
-                long_data = pandas.concat([observed_data, random_data], ignore_index=True)
+                long_data = pandas.concat(objs=[observed_data, random_data], ignore_index=True)
 
                 fig, axes = matplotlib.pyplot.subplots(ncols=len(exclude_list), figsize=(18 * len(exclude_list), 18), sharey=True, squeeze=False)
                 for ax, exclude in zip(axes.flat, exclude_list):
                     drawing_data = long_data.loc[(long_data["Exclude"] == exclude)]
                     seaborn.violinplot(data=drawing_data, x=step00.sample_column, order=individual_list, y=metric, hue="Type", hue_order=["Observed", "Random"], linewidth=2.5, cut=0, inner="box", legend=(ax is axes.flat[0]), ax=ax)
-                    statannotations.Annotator.Annotator(ax, [((individual, "Observed"), (individual, "Random")) for individual in individual_list], data=drawing_data, x=step00.sample_column, order=individual_list, y=metric, hue="Type", hue_order=["Observed", "Random"]).configure(test="Mann-Whitney", text_format="star", hide_non_significant=True, comparisons_correction=None, loc="inside", verbose=1, fontsize="xx-small").apply_and_annotate()
-                    counts = drawing_data.loc[(drawing_data["Type"] == "Observed")].groupby(step00.sample_column).size()
-                    ax.set_xticks(range(len(individual_list)), [f"{individual}\n({counts.get(individual, 0)} clones)" for individual in individual_list], fontsize="x-small", rotation=90)
-                    ax.set_title(exclude, fontsize="small")
-                    ax.set_xlabel("")
-                    ax.set_ylabel(f"Per-clone {metric}")
+                    statannotations.Annotator.Annotator(ax=ax, pairs=[((individual, "Observed"), (individual, "Random")) for individual in individual_list], data=drawing_data, x=step00.sample_column, order=individual_list, y=metric, hue="Type", hue_order=["Observed", "Random"]).configure(test="Mann-Whitney", comparisons_correction=None, show_test_name=False, text_format="full", pvalue_format_string="{:.1e}", p_separators=False, loc="inside", verbose=1, fontsize="xx-small").apply_and_annotate()
+                    counts = drawing_data.loc[(drawing_data["Type"] == "Observed")].groupby(by=step00.sample_column).size()
+                    ax.set_xticks(ticks=range(len(individual_list)), labels=[f"{individual}\n({counts.get(key=individual, default=0)} clones)" for individual in individual_list], fontsize="x-small", rotation=90)
+                    ax.set_title(label=exclude, fontsize="small")
+                    ax.set_xlabel(xlabel="")
+                    ax.set_ylabel(ylabel=f"Per-clone {metric}")
                 matplotlib.pyplot.tight_layout()
-                step00.save_figure(fig, f"{directory}/Clone-{metric}-Violin", figure_list)
+                step00.save_figure(fig=fig, name=f"{directory}/Clone-{metric}-Violin", figure_list=figure_list)
 
                 g = seaborn.relplot(data=clone_data, x="clone_size", y=metric, hue=step00.sample_column, hue_order=individual_list, palette=palette, col="Exclude", col_order=exclude_list, s=400, alpha=0.6, edgecolor="white", linewidth=1, height=18, aspect=1.0, facet_kws={"legend_out": False})
-                g.set_titles("{col_name}")
-                g.set_axis_labels("Clone size (cells)", f"Per-clone {metric}")
+                g.set_titles(template="{col_name}")
+                g.set_axis_labels(x_var="Clone size (cells)", y_var=f"Per-clone {metric}")
                 g.set(ylim=(-0.05, 1.05))
                 g.tight_layout()
-                step00.save_figure(g.figure, f"{directory}/Clone-size-{metric}-Scatter", figure_list)
+                step00.save_figure(fig=g.figure, name=f"{directory}/Clone-size-{metric}-Scatter", figure_list=figure_list)
 
                 if len(exclude_list) < 2:
                     continue
@@ -193,14 +212,14 @@ if __name__ == "__main__":
                 print(metric, exclude_list[0], "vs", exclude_list[1], "clones:", len(pair_data))
 
                 g = seaborn.relplot(data=pair_data, x=exclude_list[0], y=exclude_list[1], hue=step00.sample_column, hue_order=individual_list, palette=palette, col=step00.sample_column, col_order=individual_list, col_wrap=min(2, len(individual_list)), s=400, alpha=0.6, edgecolor="white", linewidth=1, height=24, aspect=1.0, legend=False)
-                counts = pair_data.groupby(step00.sample_column).size()
+                counts = pair_data.groupby(by=step00.sample_column).size()
                 for ax, individual in zip(g.axes.flat, individual_list):
                     ax.plot([0, 1], [0, 1], color="black", linestyle="--", linewidth=2, zorder=0)
-                    ax.set_title(f"{individual} ({counts.get(individual, 0)} clones)")
-                g.set_axis_labels(f"{exclude_list[0]}: {metric}", f"{exclude_list[1]}: {metric}")
+                    ax.set_title(label=f"{individual} ({counts.get(key=individual, default=0)} clones)")
+                g.set_axis_labels(x_var=f"{exclude_list[0]}: {metric}", y_var=f"{exclude_list[1]}: {metric}")
                 g.set(xlim=(-0.05, 1.05), ylim=(-0.05, 1.05))
                 g.tight_layout()
-                step00.save_figure(g.figure, f"{directory}/Clone-{metric}-Exclude-Scatter", figure_list)
+                step00.save_figure(fig=g.figure, name=f"{directory}/Clone-{metric}-Exclude-Scatter", figure_list=figure_list)
 
         with notebook.cell(title="Save"):
             with zipfile.ZipFile(file=args.output, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zip_file:
@@ -208,3 +227,4 @@ if __name__ == "__main__":
                     zip_file.write(filename=figure, arcname=os.path.basename(p=figure))
 
         notebook.write_pdf(path=args.output)
+
