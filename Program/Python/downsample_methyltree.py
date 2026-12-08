@@ -2,13 +2,16 @@ import argparse
 import random
 import tempfile
 import typing
+
 import anndata
 import matplotlib.pyplot
-import numpy
-import pandas
 import methyltree
 import methyltree.metric
+import numpy
+import pandas
 import tqdm
+
+import notebook_pdf
 import step00
 
 
@@ -27,7 +30,7 @@ def shared_region_summary(matrix: numpy.ndarray) -> typing.Dict[str, float]:
 
 def permutation_null(ordered_clone_array: numpy.ndarray, permutations: int, generator: numpy.random.Generator) -> pandas.DataFrame:
     rows = list()
-    for _ in tqdm.trange(permutations, postfix=step00.main_file()):
+    for _ in tqdm.tqdm(iterable=range(permutations), postfix=step00.main_file()):
         table = methyltree.metric.lineage_accuracy_from_leaf_order(ordered_clone_array=generator.permutation(x=ordered_clone_array))
         rows.append({"accuracy": table["accuracy"].astype(dtype=float).mean(), "continuity": table["continuity"].astype(dtype=float).mean()})
     return pandas.DataFrame(data=rows)
@@ -92,28 +95,38 @@ if __name__ == "__main__":
     assert (args.replicates > 0), "Replicates must be positive!!"
     assert (args.permutations > 0), "Permutations must be positive!!"
 
-    input_data = anndata.read_h5ad(filename=args.input)
-    assert (step00.sample_column in input_data.obs.columns), f"{step00.sample_column} is not in obs!!"
-    assert (args.clone in input_data.obs.columns), f"{args.clone} is not in obs!!"
+    notebook = notebook_pdf.Notebook(title="Down-sample MethylTree", script=__file__, packages=("anndata", "methyltree", "numpy", "pandas", "scanpy", "scipy"))
 
-    available_individuals = sorted(set(input_data.obs[step00.sample_column].astype(dtype=str)))
-    individual_list = available_individuals if (args.individuals is None) else args.individuals
-    missing = sorted(set(individual_list) - set(available_individuals))
-    assert (not missing), f"{missing} are not found in {available_individuals}!!"
-    keep_list = sorted(args.keep, reverse=True)
-    print("Individuals:", individual_list)
-    print("Keep percents:", keep_list)
+    with notebook.cell(title="Read input"):
+        input_data = anndata.read_h5ad(filename=args.input)
+        print(input_data)
+        assert (step00.sample_column in input_data.obs.columns), f"{step00.sample_column} is not in obs!!"
+        assert (args.clone in input_data.obs.columns), f"{args.clone} is not in obs!!"
 
-    rows: typing.List[typing.Dict[str, typing.Any]] = list()
-    for individual in tqdm.tqdm(iterable=individual_list, postfix=step00.main_file()):
-        adata = input_data[input_data.obs[step00.sample_column].astype(dtype=str) == individual].copy()
-        adata = adata[:, (~numpy.isnan(numpy.asarray(a=adata.X))).sum(axis=0) > 0].copy()
-        print(individual, adata)
+        available_individuals = sorted(set(input_data.obs[step00.sample_column].astype(dtype=str)))
+        individual_list = available_individuals if (args.individuals is None) else args.individuals
+        missing = sorted(set(individual_list) - set(available_individuals))
+        assert (not missing), f"{missing} are not found in {available_individuals}!!"
+        keep_list = sorted(args.keep, reverse=True)
+        print("Individuals:", individual_list)
+        print("Keep percents:", keep_list)
+        print("Clone:", args.clone, "/ Replicates:", args.replicates, "/ Permutations:", args.permutations, "/ Method:", args.method, "/ Seed:", args.seed)
 
-        for keep in tqdm.tqdm(iterable=keep_list, leave=False, postfix=step00.main_file()):
-            rows.extend(run_individual(adata=adata, individual=individual, keep=keep, clone=args.clone, replicates=args.replicates, permutations=args.permutations, method=args.method, seed=args.seed))
+    with notebook.cell(title="Down-sample and run MethylTree per individual", note="Each individual is analyzed separately on all chromosomes (no --exclude). A replicate reuses the same seed at every keep percent, so its lower-keep mask is a subset of its higher-keep mask. The null permutes clone labels along the MethylTree leaf order."):
+        rows: typing.List[typing.Dict[str, typing.Any]] = list()
+        for individual in tqdm.tqdm(iterable=individual_list, postfix=step00.main_file()):
+            adata = input_data[input_data.obs[step00.sample_column].astype(dtype=str) == individual].copy()
+            adata = adata[:, (~numpy.isnan(numpy.asarray(a=adata.X))).sum(axis=0) > 0].copy()
+            print(individual, adata)
 
-    output_data = pandas.DataFrame(data=rows)
-    with pandas.option_context("display.max_columns", None, "display.width", 250):
+            for keep in tqdm.tqdm(iterable=keep_list, leave=False, postfix=step00.main_file()):
+                rows.extend(run_individual(adata=adata, individual=individual, keep=keep, clone=args.clone, replicates=args.replicates, permutations=args.permutations, method=args.method, seed=args.seed))
+
+    with notebook.cell(title="Summary table"):
+        output_data = pandas.DataFrame(data=rows)
         print(output_data)
-    output_data.to_csv(path_or_buf=args.output, sep="\t", index=False)
+
+    with notebook.cell(title="Save"):
+        output_data.to_csv(path_or_buf=args.output, sep="\t", index=False)
+
+    notebook.write_pdf(path=args.output)
