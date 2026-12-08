@@ -106,7 +106,7 @@ if __name__ == "__main__":
                 fig, ax = matplotlib.pyplot.subplots(figsize=(18, 18))
                 seaborn.violinplot(data=cell_data, x=step00.sample_column, order=individual_list, y=cell_test, hue=step00.sample_column, hue_order=individual_list, palette=palette, inner="box", cut=0, linewidth=2, legend=False, ax=ax)
                 if len(individual_list) > 1:
-                    statannotations.Annotator.Annotator(ax=ax, pairs=list(itertools.combinations(iterable=individual_list, r=2)), data=cell_data, x=step00.sample_column, order=individual_list, y=cell_test, hue=step00.sample_column, hue_order=individual_list).configure(test="Mann-Whitney", comparisons_correction=None, show_test_name=False, text_format="full", fontsize="xx-small", loc="inside").apply_and_annotate()
+                    statannotations.Annotator.Annotator(ax=ax, pairs=list(itertools.combinations(iterable=individual_list, r=2)), data=cell_data, x=step00.sample_column, order=individual_list, y=cell_test, hue=step00.sample_column, hue_order=individual_list).configure(test="Mann-Whitney", comparisons_correction=None, show_test_name=False, text_format="full", pvalue_format_string="{:.1e}", p_separators=False, fontsize="xx-small", loc="inside").apply_and_annotate()
                 counts = cell_data[step00.sample_column].value_counts()
                 ax.set_xticks(ticks=range(len(individual_list)), labels=[f"{individual}\n(n={counts[individual]})" for individual in individual_list], fontsize="x-small")
                 matplotlib.pyplot.xlabel(xlabel="")
