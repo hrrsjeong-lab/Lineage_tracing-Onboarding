@@ -69,6 +69,9 @@ Output/02_QC_covered_regions:
 Output/02_QC_covered_regions/Figures:
 	mkdir -p $@
 
+Output/02_QC_covered_regions/Tables:
+	mkdir -p $@
+
 Output/02_QC_covered_regions/%.cell.tsv.gz: Python/qc_covered_regions.py Output/01_Scanpy_import/%.h5ad | Output/02_QC_covered_regions
 	$(SLURM) $(PYTHON) $(abspath $^ $@) --target "cell" $(LOGGING)
 
@@ -78,9 +81,12 @@ Output/02_QC_covered_regions/%.region.tsv.gz: Python/qc_covered_regions.py Outpu
 Output/02_QC_covered_regions/Figures/%.zip: Python/draw_covered_regions.py Output/02_QC_covered_regions/%.cell.tsv.gz Output/02_QC_covered_regions/%.region.tsv.gz | Output/02_QC_covered_regions/Figures
 	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
 
-step02-test: Output/02_QC_covered_regions/Test.cell.tsv.gz Output/02_QC_covered_regions/Test.region.tsv.gz Output/02_QC_covered_regions/Figures/Test.zip
-step02-optimal: Output/02_QC_covered_regions/$(OPTIMAL).cell.tsv.gz Output/02_QC_covered_regions/$(OPTIMAL).region.tsv.gz Output/02_QC_covered_regions/Figures/$(OPTIMAL).zip
-step02: $(addprefix Output/02_QC_covered_regions/,$(addsuffix .cell.tsv.gz,$(DATASETS))) $(addprefix Output/02_QC_covered_regions/,$(addsuffix .region.tsv.gz,$(DATASETS))) $(addprefix Output/02_QC_covered_regions/Figures/,$(addsuffix .zip,$(DATASETS)))
+Output/02_QC_covered_regions/Tables/%.zip: Python/export_tables.py Output/02_QC_covered_regions/%.cell.tsv.gz Output/02_QC_covered_regions/%.region.tsv.gz | Output/02_QC_covered_regions/Tables
+	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
+
+step02-test: Output/02_QC_covered_regions/Test.cell.tsv.gz Output/02_QC_covered_regions/Test.region.tsv.gz Output/02_QC_covered_regions/Figures/Test.zip Output/02_QC_covered_regions/Tables/Test.zip
+step02-optimal: Output/02_QC_covered_regions/$(OPTIMAL).cell.tsv.gz Output/02_QC_covered_regions/$(OPTIMAL).region.tsv.gz Output/02_QC_covered_regions/Figures/$(OPTIMAL).zip Output/02_QC_covered_regions/Tables/$(OPTIMAL).zip
+step02: $(addprefix Output/02_QC_covered_regions/,$(addsuffix .cell.tsv.gz,$(DATASETS))) $(addprefix Output/02_QC_covered_regions/,$(addsuffix .region.tsv.gz,$(DATASETS))) $(addprefix Output/02_QC_covered_regions/Figures/,$(addsuffix .zip,$(DATASETS))) $(addprefix Output/02_QC_covered_regions/Tables/,$(addsuffix .zip,$(DATASETS)))
 .PHONY: step02-test step02-optimal step02
 
 # Step 03 (MethylTree per individual)
@@ -88,6 +94,9 @@ Output/03_MethylTree:
 	mkdir -p $@
 
 Output/03_MethylTree/Figures:
+	mkdir -p $@
+
+Output/03_MethylTree/Tables:
 	mkdir -p $@
 
 Output/03_MethylTree/%.IncludeSex.h5ad: Python/run_methyltree.py Output/01_Scanpy_import/%.h5ad | Output/03_MethylTree
@@ -102,9 +111,12 @@ Output/03_MethylTree/%.tsv.gz: Python/summarize_methyltree.py $(addprefix Output
 Output/03_MethylTree/Figures/%.zip: Python/draw_methyltree.py $(addprefix Output/03_MethylTree/%.,$(addsuffix .h5ad,$(SEX_MODES))) | Output/03_MethylTree/Figures
 	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
 
-step03-test: $(addprefix Output/03_MethylTree/Test.,$(addsuffix .h5ad,$(SEX_MODES))) Output/03_MethylTree/Test.tsv.gz Output/03_MethylTree/Figures/Test.zip
-step03-optimal: $(addprefix Output/03_MethylTree/$(OPTIMAL).,$(addsuffix .h5ad,$(SEX_MODES))) Output/03_MethylTree/$(OPTIMAL).tsv.gz Output/03_MethylTree/Figures/$(OPTIMAL).zip
-step03: $(call product,$(addprefix Output/03_MethylTree/,$(DATASETS)),$(addsuffix .h5ad,$(SEX_MODES))) $(addprefix Output/03_MethylTree/,$(addsuffix .tsv.gz,$(DATASETS))) $(addprefix Output/03_MethylTree/Figures/,$(addsuffix .zip,$(DATASETS)))
+Output/03_MethylTree/Tables/%.zip: Python/export_tables.py Output/03_MethylTree/%.tsv.gz $(addprefix Output/03_MethylTree/%.,$(addsuffix .h5ad,$(SEX_MODES))) | Output/03_MethylTree/Tables
+	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
+
+step03-test: $(addprefix Output/03_MethylTree/Test.,$(addsuffix .h5ad,$(SEX_MODES))) Output/03_MethylTree/Test.tsv.gz Output/03_MethylTree/Figures/Test.zip Output/03_MethylTree/Tables/Test.zip
+step03-optimal: $(addprefix Output/03_MethylTree/$(OPTIMAL).,$(addsuffix .h5ad,$(SEX_MODES))) Output/03_MethylTree/$(OPTIMAL).tsv.gz Output/03_MethylTree/Figures/$(OPTIMAL).zip Output/03_MethylTree/Tables/$(OPTIMAL).zip
+step03: $(call product,$(addprefix Output/03_MethylTree/,$(DATASETS)),$(addsuffix .h5ad,$(SEX_MODES))) $(addprefix Output/03_MethylTree/,$(addsuffix .tsv.gz,$(DATASETS))) $(addprefix Output/03_MethylTree/Figures/,$(addsuffix .zip,$(DATASETS))) $(addprefix Output/03_MethylTree/Tables/,$(addsuffix .zip,$(DATASETS)))
 .PHONY: step03-test step03-optimal step03
 
 # Step 04 (Coverage down-sampling)
@@ -114,13 +126,19 @@ Output/04_Downsampling:
 Output/04_Downsampling/Figures:
 	mkdir -p $@
 
+Output/04_Downsampling/Tables:
+	mkdir -p $@
+
 Output/04_Downsampling/%.tsv.gz: Python/downsample_methyltree.py Output/01_Scanpy_import/%.h5ad | Output/04_Downsampling
 	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
 
 Output/04_Downsampling/Figures/%.zip: Python/draw_downsampling.py Output/04_Downsampling/%.tsv.gz | Output/04_Downsampling/Figures
 	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
 
-step04-test: Output/04_Downsampling/Figures/Test.zip
-step04-optimal: Output/04_Downsampling/Figures/$(OPTIMAL).zip
-step04: $(addprefix Output/04_Downsampling/Figures/,$(addsuffix .zip,$(DATASETS)))
+Output/04_Downsampling/Tables/%.zip: Python/export_tables.py Output/04_Downsampling/%.tsv.gz | Output/04_Downsampling/Tables
+	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
+
+step04-test: Output/04_Downsampling/Test.tsv.gz Output/04_Downsampling/Figures/Test.zip Output/04_Downsampling/Tables/Test.zip
+step04-optimal: Output/04_Downsampling/$(OPTIMAL).tsv.gz Output/04_Downsampling/Figures/$(OPTIMAL).zip Output/04_Downsampling/Tables/$(OPTIMAL).zip
+step04: $(addprefix Output/04_Downsampling/,$(addsuffix .tsv.gz,$(DATASETS))) $(addprefix Output/04_Downsampling/Figures/,$(addsuffix .zip,$(DATASETS))) $(addprefix Output/04_Downsampling/Tables/,$(addsuffix .zip,$(DATASETS)))
 .PHONY: step04-test step04-optimal step04
