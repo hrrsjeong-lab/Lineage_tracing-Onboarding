@@ -31,8 +31,11 @@ SEX_MODES = IncludeSex ExcludeSex
 # Options
 EXCLUDE_IncludeSex =
 EXCLUDE_ExcludeSex = chrX chrY chrM
-LOGGING = 1>$(abspath $@).log 2>&1
-LOGGING_DIR = 1>$(abspath $(@D)).log 2>&1
+MAIL_ATTACH = --content-type=text/plain -A
+MAIL_LINES = 10
+notify_fail = || { status=$$?; tail -n $(MAIL_LINES) $(1) | mail -s "[$(PROJECT)] $(@F) failed on $$(hostname)" $(MAIL_ATTACH) $(1) "$(MAIL)"; exit $$status; }
+LOGGING = 1>$(abspath $@).log 2>&1 $(call notify_fail,$(abspath $@).log)
+LOGGING_DIR = 1>$(abspath $(@D)).log 2>&1 $(call notify_fail,$(abspath $(@D)).log)
 LOGGING_TEE = 2>&1 | tee $(abspath $@).log
 
 all: test optimal step01 step02 step03 step04
