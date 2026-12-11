@@ -55,6 +55,7 @@ if __name__ == "__main__":
     parser.add_argument("--window", help="Window size (bp)", type=int, default=500)
     parser.add_argument("--min-calls", help="Minimum CpG calls (sum of cov) for a window to be covered in a cell", type=int, default=1)
     parser.add_argument("--min-fraction", help="Keep windows covered in at least this fraction of cells, per individual", type=float, default=0.1)
+    parser.add_argument("--join", help="Windows across individuals: outer keeps windows kept in any individual, inner keeps only windows kept in every individual", choices=["outer", "inner"], default="outer")
     parser.add_argument("--max-gib", help="Stop before building X if it would exceed this size (GiB); Step 02 holds about three copies of X", type=float, default=30.0)
     parser.add_argument("--cpus", help="Number of CPUs", type=int, default=1)
 
@@ -76,9 +77,9 @@ if __name__ == "__main__":
             files[name] = sorted(glob.glob(pathname=f"{directory}/*.allc.*.tsv.gz"))
             assert files[name], f"{name}: no ALLC file in {directory}!!"
             print(name, len(files[name]), "cells:", directory)
-        print("Window:", args.window, "bp / Minimum calls:", args.min_calls, "/ Minimum fraction:", args.min_fraction, "/ CPUs:", args.cpus)
+        print("Window:", args.window, "bp / Minimum calls:", args.min_calls, "/ Minimum fraction:", args.min_fraction, "/ Join:", args.join, "/ CPUs:", args.cpus)
 
-    with notebook.cell(title="Read ALLC per individual", note="A window is covered in a cell if its CpG calls (sum of cov) reach --min-calls; its value is 100 * sum(mc) / sum(cov). Windows are kept per individual if covered in at least --min-fraction of that individual's cells; elsewhere they stay NaN, as in an outer join of per-individual matrices."):
+    with notebook.cell(title="Read ALLC per individual", note="A window is covered in a cell if its CpG calls (sum of cov) reach --min-calls; its value is 100 * sum(mc) / sum(cov). Windows are kept per individual if covered in at least --min-fraction of that individual's cells. With --join outer, a window kept in another individual stays NaN in this one; with --join inner, only windows kept in every individual enter X."):
         reader = functools.partial(read_cell, window=args.window, min_calls=args.min_calls)
         obs_rows: typing.List[typing.Dict[str, typing.Any]] = list()
         cell_keys: typing.List[numpy.ndarray] = list()
@@ -101,18 +102,22 @@ if __name__ == "__main__":
             del results
 
     with notebook.cell(title="Check size"):
-        union_keys = numpy.unique(ar=numpy.concatenate(list(kept_keys.values())))
+        if args.join == "outer":
+            selected_keys = numpy.unique(ar=numpy.concatenate(list(kept_keys.values())))
+        else:
+            selected_keys = functools.reduce(lambda a, b: numpy.intersect1d(ar1=a, ar2=b, assume_unique=True), kept_keys.values())
         shared = pandas.DataFrame(data={a: {b: len(numpy.intersect1d(ar1=kept_keys[a], ar2=kept_keys[b], assume_unique=True)) for b in args.names} for a in args.names})
         print("Kept windows shared between individuals:")
         print(shared)
-        size_gib = len(obs_rows) * len(union_keys) * numpy.dtype(dtype=numpy.float32).itemsize / 1024 ** 3
-        print(f"Expected X: {len(obs_rows)} x {len(union_keys)} float32, {size_gib:.2f} GiB")
+        size_gib = len(obs_rows) * len(selected_keys) * numpy.dtype(dtype=numpy.float32).itemsize / 1024 ** 3
+        print(f"Join: {args.join} / Expected X: {len(obs_rows)} x {len(selected_keys)} float32, {size_gib:.2f} GiB")
         assert (size_gib <= args.max_gib), f"X needs {size_gib:.2f} GiB > --max-gib {args.max_gib}!!"
 
     with notebook.cell(title="Build AnnData"):
-        matrix = numpy.full(shape=(len(obs_rows), len(union_keys)), fill_value=numpy.nan, dtype=numpy.float32)
+        matrix = numpy.full(shape=(len(obs_rows), len(selected_keys)), fill_value=numpy.nan, dtype=numpy.float32)
         for row, (keys, values) in enumerate(iterable=zip(cell_keys, cell_values)):
-            matrix[row, numpy.searchsorted(a=union_keys, v=keys)] = values
+            mask = numpy.isin(element=keys, test_elements=selected_keys, assume_unique=True)
+            matrix[row, numpy.searchsorted(a=selected_keys, v=keys[mask])] = values[mask]
 
         obs_data = pandas.DataFrame(data=obs_rows).set_index(keys="Cell")
         assert (not obs_data.index.duplicated().any()), "Duplicated cells!!"
@@ -122,8 +127,8 @@ if __name__ == "__main__":
         print(pandas.crosstab(index=obs_data["Plate"], columns=obs_data[step00.sample_column]))
         print("Index8 found in more than one individual:", int((obs_data.groupby(by="Index8")[step00.sample_column].nunique() > 1).sum()))
 
-        output_data = anndata.AnnData(X=matrix, obs=obs_data, var=window_names(keys=union_keys, window=args.window))
-        output_data.uns["import_allc"] = {"window": args.window, "min_calls": args.min_calls, "min_fraction": args.min_fraction, "names": list(args.names)}
+        output_data = anndata.AnnData(X=matrix, obs=obs_data, var=window_names(keys=selected_keys, window=args.window))
+        output_data.uns["import_allc"] = {"window": args.window, "min_calls": args.min_calls, "min_fraction": args.min_fraction, "join": args.join, "names": list(args.names)}
         print(output_data)
         print(f"Covered fraction: {(~numpy.isnan(matrix)).mean():.4f}")
         print("Value range:", float(numpy.nanmin(matrix)), float(numpy.nanmax(matrix)))

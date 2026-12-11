@@ -64,7 +64,7 @@ Output/01_Scanpy_import/Darlin.h5ad: Python/import_h5ad.py $(DARLIN_H5AD) $(DARL
 	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(MICE) --clone "large_clone_id" --join "outer" $(LOGGING)
 
 Output/01_Scanpy_import/Mice.h5ad: Python/import_allc.py $(addprefix $(KIDNEY_DIR)/,$(KIDNEY_MICE)) | Output/01_Scanpy_import
-	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(KIDNEY_MICE) --window 500 --min-calls 1 --min-fraction 0.1 --cpus $(CPUS) $(LOGGING)
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(KIDNEY_MICE) --window 500 --min-calls 1 --min-fraction 0.1 --join inner --cpus $(CPUS) $(LOGGING)
 
 step01-test: Output/01_Scanpy_import/Test.h5ad
 step01-optimal: Output/01_Scanpy_import/$(OPTIMAL).h5ad
