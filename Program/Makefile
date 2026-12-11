@@ -16,12 +16,15 @@ product = $(foreach x,$1,$(addprefix $x.,$2))
 DARLIN_DIR = /home/Store/MethylTree/metadata/DARLIN_HSC/downstream_R
 DARLIN_SAMPLE = $(DARLIN_DIR)/df_sample/sample_sheet.tsv.gz
 DARLIN_H5AD = $(addprefix $(DARLIN_DIR)/out_dir/mouse_,$(addsuffix _neutral_thresh_DARLIN_HSC_BM_0.66_0.92_readcutoff3_minCov0.1_met_ExcludeSex0.h5ad,$(MICE)))
+KIDNEY_DIR = /home/Store/S-BSST2647/Files/sciMET_mKidney_processed_Ultima
+KIDNEY_MICE = SDKZ0004Y1 SDKZ0005Y2 SDKZ0006Y3 SDKZ0011O1 SDKZ0012O2 SDKZ0013O3
 
 # Constants
 MAIL = jaewoong@localhost
 PROJECT = Lineage
 MICE = LL731 LL901 LL653E1 LL653E6
 OPTIMAL = Darlin
+CLONE_DATASETS = Test Darlin
 DATASETS = Test Darlin Mice
 SEX_MODES = IncludeSex ExcludeSex
 
@@ -32,7 +35,7 @@ LOGGING = 1>$(abspath $@).log 2>&1
 LOGGING_DIR = 1>$(abspath $(@D)).log 2>&1
 LOGGING_TEE = 2>&1 | tee $(abspath $@).log
 
-all: test optimal step01 step02 step03# step04
+all: test optimal step01 step02 step03 step04
 	@date | mail -s "[$(PROJECT)] Making $@ has been finished on $(shell hostname)" "$(MAIL)"
 .PHONY: all
 
@@ -57,8 +60,8 @@ Output/01_Scanpy_import/Test.h5ad: Python/import_h5ad.py /home/Store/MethylTree/
 Output/01_Scanpy_import/Darlin.h5ad: Python/import_h5ad.py $(DARLIN_H5AD) $(DARLIN_SAMPLE) | Output/01_Scanpy_import
 	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(MICE) --clone "large_clone_id" --join "outer" $(LOGGING)
 
-Output/01_Scanpy_import/Mice.h5ad: Python/import_h5ad.py $(DARLIN_H5AD) $(DARLIN_SAMPLE) | Output/01_Scanpy_import
-	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(MICE) --clone "large_clone_id" --join "outer" $(LOGGING)
+Output/01_Scanpy_import/Mice.h5ad: Python/import_allc.py $(addprefix $(KIDNEY_DIR)/,$(KIDNEY_MICE)) | Output/01_Scanpy_import
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(KIDNEY_MICE) --window 500 --min-calls 1 --min-fraction 0.1 --cpus $(CPUS) $(LOGGING)
 
 step01-test: Output/01_Scanpy_import/Test.h5ad
 step01-optimal: Output/01_Scanpy_import/$(OPTIMAL).h5ad
@@ -119,7 +122,7 @@ Output/03_MethylTree/Tables/%.zip: Python/export_tables.py Output/03_MethylTree/
 
 step03-test: $(addprefix Output/03_MethylTree/Test.,$(addsuffix .h5ad,$(SEX_MODES))) Output/03_MethylTree/Test.tsv.gz Output/03_MethylTree/Figures/Test.zip Output/03_MethylTree/Tables/Test.zip
 step03-optimal: $(addprefix Output/03_MethylTree/$(OPTIMAL).,$(addsuffix .h5ad,$(SEX_MODES))) Output/03_MethylTree/$(OPTIMAL).tsv.gz Output/03_MethylTree/Figures/$(OPTIMAL).zip Output/03_MethylTree/Tables/$(OPTIMAL).zip
-step03: $(call product,$(addprefix Output/03_MethylTree/,$(DATASETS)),$(addsuffix .h5ad,$(SEX_MODES))) $(addprefix Output/03_MethylTree/,$(addsuffix .tsv.gz,$(DATASETS))) $(addprefix Output/03_MethylTree/Figures/,$(addsuffix .zip,$(DATASETS))) $(addprefix Output/03_MethylTree/Tables/,$(addsuffix .zip,$(DATASETS)))
+step03: $(call product,$(addprefix Output/03_MethylTree/,$(CLONE_DATASETS)),$(addsuffix .h5ad,$(SEX_MODES))) $(addprefix Output/03_MethylTree/,$(addsuffix .tsv.gz,$(CLONE_DATASETS))) $(addprefix Output/03_MethylTree/Figures/,$(addsuffix .zip,$(CLONE_DATASETS))) $(addprefix Output/03_MethylTree/Tables/,$(addsuffix .zip,$(CLONE_DATASETS)))
 .PHONY: step03-test step03-optimal step03
 
 # Step 04 (Coverage down-sampling)
@@ -143,5 +146,5 @@ Output/04_Downsampling/Tables/%.zip: Python/export_tables.py Output/04_Downsampl
 
 step04-test: Output/04_Downsampling/Test.tsv.gz Output/04_Downsampling/Figures/Test.zip Output/04_Downsampling/Tables/Test.zip
 step04-optimal: Output/04_Downsampling/$(OPTIMAL).tsv.gz Output/04_Downsampling/Figures/$(OPTIMAL).zip Output/04_Downsampling/Tables/$(OPTIMAL).zip
-step04: $(addprefix Output/04_Downsampling/,$(addsuffix .tsv.gz,$(DATASETS))) $(addprefix Output/04_Downsampling/Figures/,$(addsuffix .zip,$(DATASETS))) $(addprefix Output/04_Downsampling/Tables/,$(addsuffix .zip,$(DATASETS)))
+step04: $(addprefix Output/04_Downsampling/,$(addsuffix .tsv.gz,$(CLONE_DATASETS))) $(addprefix Output/04_Downsampling/Figures/,$(addsuffix .zip,$(CLONE_DATASETS))) $(addprefix Output/04_Downsampling/Tables/,$(addsuffix .zip,$(CLONE_DATASETS)))
 .PHONY: step04-test step04-optimal step04
