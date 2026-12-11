@@ -22,7 +22,7 @@ MAIL = jaewoong@localhost
 PROJECT = Lineage
 MICE = LL731 LL901 LL653E1 LL653E6
 OPTIMAL = Darlin
-DATASETS = Test Darlin
+DATASETS = Test Darlin Mice
 SEX_MODES = IncludeSex ExcludeSex
 
 # Options
@@ -55,6 +55,9 @@ Output/01_Scanpy_import/Test.h5ad: Python/import_h5ad.py /home/Store/MethylTree/
 	$(SLURM) $(PYTHON) $(abspath $^ $@) --names LL653E1 --clone "large_clone_id" --join "outer" $(LOGGING)
 
 Output/01_Scanpy_import/Darlin.h5ad: Python/import_h5ad.py $(DARLIN_H5AD) $(DARLIN_SAMPLE) | Output/01_Scanpy_import
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(MICE) --clone "large_clone_id" --join "outer" $(LOGGING)
+
+Output/01_Scanpy_import/Mice.h5ad: Python/import_h5ad.py $(DARLIN_H5AD) $(DARLIN_SAMPLE) | Output/01_Scanpy_import
 	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(MICE) --clone "large_clone_id" --join "outer" $(LOGGING)
 
 step01-test: Output/01_Scanpy_import/Test.h5ad
