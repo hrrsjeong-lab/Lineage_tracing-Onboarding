@@ -91,9 +91,9 @@ def confidence_ellipse(x: typing.List[float], y: typing.List[float], ax, n_std: 
 def pvalue_format(p_value: float) -> str:
     assert (0.0 <= p_value <= 1.0), f"p={p_value} is not a valid p-value!!"
 
-    if p_value >= 1e-3:
+    if p_value > 1e-3:
         return f"{p_value:.3f}"
-    elif p_value < 1e-3:
+    elif p_value <= 1e-3:
         return f"{p_value:.1e}"
 
     raise ValueError(default_error_message)
