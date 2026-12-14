@@ -29,6 +29,9 @@ DATASETS = Test Darlin Mice
 SEX_MODES = IncludeSex ExcludeSex
 
 # Options
+CLONE_Test = large_clone_id
+CLONE_Darlin = large_clone_id
+CLONE_Mice = none
 EXCLUDE_IncludeSex =
 EXCLUDE_ExcludeSex = chrX chrY chrM
 MAIL_ATTACH = --content-type=text/plain -A
@@ -109,10 +112,10 @@ Output/03_MethylTree/Tables:
 	mkdir -p $@
 
 Output/03_MethylTree/%.IncludeSex.h5ad: Python/run_methyltree.py Output/01_Scanpy_import/%.h5ad | Output/03_MethylTree
-	$(SLURM) $(PYTHON) $(abspath $^ $@) --clone "large_clone_id" --exclude $(EXCLUDE_IncludeSex) $(LOGGING)
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --clone "$(CLONE_$*)" --exclude $(EXCLUDE_IncludeSex) $(LOGGING)
 
 Output/03_MethylTree/%.ExcludeSex.h5ad: Python/run_methyltree.py Output/01_Scanpy_import/%.h5ad | Output/03_MethylTree
-	$(SLURM) $(PYTHON) $(abspath $^ $@) --clone "large_clone_id" --exclude $(EXCLUDE_ExcludeSex) $(LOGGING)
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --clone "$(CLONE_$*)" --exclude $(EXCLUDE_ExcludeSex) $(LOGGING)
 
 Output/03_MethylTree/%.tsv.gz: Python/summarize_methyltree.py $(addprefix Output/03_MethylTree/%.,$(addsuffix .h5ad,$(SEX_MODES))) | Output/03_MethylTree
 	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
@@ -125,7 +128,7 @@ Output/03_MethylTree/Tables/%.zip: Python/export_tables.py Output/03_MethylTree/
 
 step03-test: $(addprefix Output/03_MethylTree/Test.,$(addsuffix .h5ad,$(SEX_MODES))) Output/03_MethylTree/Test.tsv.gz Output/03_MethylTree/Figures/Test.zip Output/03_MethylTree/Tables/Test.zip
 step03-optimal: $(addprefix Output/03_MethylTree/$(OPTIMAL).,$(addsuffix .h5ad,$(SEX_MODES))) Output/03_MethylTree/$(OPTIMAL).tsv.gz Output/03_MethylTree/Figures/$(OPTIMAL).zip Output/03_MethylTree/Tables/$(OPTIMAL).zip
-step03: $(call product,$(addprefix Output/03_MethylTree/,$(CLONE_DATASETS)),$(addsuffix .h5ad,$(SEX_MODES))) $(addprefix Output/03_MethylTree/,$(addsuffix .tsv.gz,$(CLONE_DATASETS))) $(addprefix Output/03_MethylTree/Figures/,$(addsuffix .zip,$(CLONE_DATASETS))) $(addprefix Output/03_MethylTree/Tables/,$(addsuffix .zip,$(CLONE_DATASETS)))
+step03: $(call product,$(addprefix Output/03_MethylTree/,$(DATASETS)),$(addsuffix .h5ad,$(SEX_MODES))) $(addprefix Output/03_MethylTree/,$(addsuffix .tsv.gz,$(DATASETS))) $(addprefix Output/03_MethylTree/Figures/,$(addsuffix .zip,$(DATASETS))) $(addprefix Output/03_MethylTree/Tables/,$(addsuffix .zip,$(DATASETS)))
 .PHONY: step03-test step03-optimal step03
 
 # Step 04 (Coverage down-sampling)
