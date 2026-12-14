@@ -37,6 +37,8 @@ def read_methyltree(filename: str) -> typing.Dict[str, pandas.DataFrame]:
 
     clone_tables: typing.List[pandas.DataFrame] = list()
     for adata in step00.split_methyltree(adata=input_data):
+        if "accuracy_table" not in adata.uns:
+            continue
         clone_data = adata.uns["accuracy_table"].copy()
         assert (step00.sample_column not in clone_data.columns) and ("exclude" not in clone_data.columns), f"{filename}: accuracy_table already has {step00.sample_column} or exclude!!"
         clone_data.insert(loc=0, column="exclude", value=adata.uns["parameters"]["exclude"])
@@ -44,7 +46,8 @@ def read_methyltree(filename: str) -> typing.Dict[str, pandas.DataFrame]:
         clone_tables.append(clone_data)
 
     name = table_name(filename=filename)
-    return {f"{name}.clones": pandas.concat(objs=clone_tables, ignore_index=True), f"{name}.cells": input_data.obs.rename_axis(index="Cell").reset_index()}
+    tables = {f"{name}.clones": pandas.concat(objs=clone_tables, ignore_index=True)} if clone_tables else dict()
+    return tables | {f"{name}.cells": input_data.obs.rename_axis(index="Cell").reset_index()}
 
 
 def copy_tsv(source: str, destination: str) -> None:
@@ -79,7 +82,7 @@ if __name__ == "__main__":
 
     notebook = notebook_pdf.Notebook(title="Export tables", script=__file__, packages=("anndata", "openpyxl", "pandas"))
 
-    with notebook.cell(title="Read tables", note="A TSV input becomes one table. An H5AD input from run_methyltree.py becomes two tables: per-clone accuracy (.clones) and per-cell obs (.cells)."):
+    with notebook.cell(title="Read tables", note="A TSV input becomes one table. An H5AD input from run_methyltree.py becomes per-clone accuracy (.clones) and per-cell obs (.cells); without clone truth (clone 'none'), only .cells is written."):
         tables: typing.Dict[str, pandas.DataFrame] = dict()
         sources: typing.Dict[str, str] = dict()
 
