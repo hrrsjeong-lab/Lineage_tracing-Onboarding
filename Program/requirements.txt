@@ -111,6 +111,7 @@ prometheus-client==0.26.0
 prompt-toolkit==3.0.53
 ptyprocess==0.7.0
 pure-eval==0.2.4
+pyarrow==22.0.0
 py-cpuinfo==9.0.0
 pycparser==3.0
 pydantic==2.13.5
