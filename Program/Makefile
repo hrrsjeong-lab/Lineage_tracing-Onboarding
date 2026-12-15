@@ -159,14 +159,8 @@ step04: $(addprefix Output/04_Downsampling/,$(addsuffix .tsv.gz,$(CLONE_DATASETS
 Output/05_Global_methylation:
 	mkdir -p $@
 
-Output/05_Global_methylation/Tables:
-	mkdir -p $@
-
 Output/05_Global_methylation/Mice.tsv.gz: Python/global_methylation.py $(addprefix $(KIDNEY_DIR)/,$(KIDNEY_MICE)) | Output/05_Global_methylation
 	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(KIDNEY_MICE) --cpus $(CPUS) $(LOGGING)
 
-Output/05_Global_methylation/Tables/%.zip: Python/export_tables.py Output/05_Global_methylation/%.tsv.gz | Output/05_Global_methylation/Tables
-	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
-
-step05: Output/05_Global_methylation/Mice.tsv.gz Output/05_Global_methylation/Tables/Mice.zip
+step05: Output/05_Global_methylation/Mice.tsv.gz
 .PHONY: step05
