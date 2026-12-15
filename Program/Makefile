@@ -159,8 +159,14 @@ step04: $(addprefix Output/04_Downsampling/,$(addsuffix .tsv.gz,$(CLONE_DATASETS
 Output/05_Global_methylation:
 	mkdir -p $@
 
-Output/05_Global_methylation/Mice.tsv.gz: Python/global_methylation.py $(addprefix $(KIDNEY_DIR)/,$(KIDNEY_MICE)) | Output/05_Global_methylation
+Output/05_Global_methylation/Darlin.parquet: Python/region_methylation.py Output/01_Scanpy_import/Darlin.h5ad | Output/05_Global_methylation
+	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
+
+Output/05_Global_methylation/Mice.parquet: Python/global_methylation.py $(addprefix $(KIDNEY_DIR)/,$(KIDNEY_MICE)) | Output/05_Global_methylation
 	$(SLURM) $(PYTHON) $(abspath $^ $@) --names $(KIDNEY_MICE) --cpus $(CPUS) $(LOGGING)
 
-step05: Output/05_Global_methylation/Mice.tsv.gz
+Output/05_Global_methylation/Test.parquet: Python/subsample_parquet.py Output/05_Global_methylation/Mice.parquet | Output/05_Global_methylation
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --fraction 0.001 --seed 42 $(LOGGING)
+
+step05: $(addprefix Output/05_Global_methylation/,$(addsuffix .parquet,$(DATASETS)))
 .PHONY: step05
