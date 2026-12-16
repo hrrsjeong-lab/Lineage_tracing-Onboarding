@@ -40,15 +40,11 @@ def convert_cell(filename: str) -> typing.Tuple[pyarrow.Table, typing.Dict[str, 
     return pyarrow.Table.from_pandas(df=output_data, preserve_index=False), summary
 
 
-def directory_size(path: str) -> int:
-    return sum(os.path.getsize(filename=f"{root}/{name}") for root, _, names in os.walk(top=path) for name in names)
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
 
     parser.add_argument("input", help="Input directories with per-cell ALLC files (one directory per individual)", type=str, nargs="+")
-    parser.add_argument("output", help="Output Parquet dataset directory (.parquet)", type=str)
+    parser.add_argument("output", help="Output Parquet file", type=str)
     parser.add_argument("--names", help="Individual (mouse) names in the same order as input", type=str, nargs="+", required=True)
     parser.add_argument("--cpus", help="Number of CPUs", type=int, default=1)
 
@@ -58,7 +54,6 @@ if __name__ == "__main__":
     step00.check_cpus(cpus=args.cpus)
     assert (len(args.input) == len(args.names)), f"{len(args.input)} inputs vs {len(args.names)} names!!"
     assert (len(set(args.names)) == len(args.names)), f"Duplicated names: {args.names}!!"
-    assert (not os.path.isfile(path=args.output)), f"{args.output} is a file, not a directory!!"
 
     notebook = notebook_pdf.Notebook(title="CpG methylation per cell", script=__file__, packages=("numpy", "pandas", "pyarrow"))
 
@@ -76,30 +71,17 @@ if __name__ == "__main__":
         samples = [cell_name(filename=file) for file in files]
         assert (len(set(samples)) == len(samples)), "Duplicated cells!!"
 
-    with notebook.cell(title="Write Parquet dataset", note=f"One row per CG-context ALLC row (a CpG cytosine on one strand). Columns: Sample (cell name), Chromosome, Start and End (0-based half-open, BED: Start = ALLC position - 1, End = ALLC position), Beta (mc / cov, float64), Depth (cov). The dataset is partitioned by individual ({step00.sample_column}=<name>/part-0.parquet); reading the directory adds {step00.sample_column} as a column. Each cell is one row group, so filters on Sample skip other cells. Encoding: zstd; dictionary for Sample, Chromosome and Beta; delta for Start, End and Depth. Cells are written in --names order, files sorted by name within each individual, rows in ALLC order."):
+    with notebook.cell(title="Write Parquet file", note="One Parquet file for the whole dataset, with one row per CG-context ALLC row (a CpG cytosine on one strand). Columns: Sample (cell name), Chromosome, Start and End (0-based half-open, BED: Start = ALLC position - 1, End = ALLC position), Beta (mc / cov, float64), Depth (cov). The individual is not stored; join Sample with the Step 01 obs to get it. Each cell is one row group, so filters on Sample skip other cells. Encoding: zstd; dictionary for Sample, Chromosome and Beta; delta for Start, End and Depth. Cells are written in --names order, files sorted by name within each individual, rows in ALLC order."):
         partial = f"{args.output}.partial"
         if os.path.isdir(s=partial):
             shutil.rmtree(path=partial)
 
         summary_rows: typing.List[typing.Dict[str, typing.Any]] = list()
-        current: typing.Optional[str] = None
-        writer: typing.Optional[pyarrow.parquet.ParquetWriter] = None
-        try:
-            with multiprocessing.Pool(processes=args.cpus) as pool:
-                for individual, (table, summary) in zip(individuals, tqdm.tqdm(iterable=pool.imap(func=convert_cell, iterable=files, chunksize=1), total=len(files), postfix=step00.main_file())):
-                    if individual != current:
-                        if writer is not None:
-                            writer.close()
-                        partition = f"{partial}/{step00.sample_column}={individual}"
-                        os.makedirs(name=partition)
-                        writer = pyarrow.parquet.ParquetWriter(where=f"{partition}/part-0.parquet", schema=schema, **writer_options)
-                        current = individual
-                    if table.num_rows > 0:
-                        writer.write_table(table=table.cast(target_schema=schema), row_group_size=table.num_rows)
-                    summary_rows.append(summary)
-        finally:
-            if writer is not None:
-                writer.close()
+        with pyarrow.parquet.ParquetWriter(where=partial, schema=schema, **writer_options) as writer, multiprocessing.Pool(processes=args.cpus) as pool:
+            for table, summary in tqdm.tqdm(iterable=pool.imap(func=convert_cell, iterable=files, chunksize=1), total=len(files), postfix=step00.main_file()):
+                if table.num_rows > 0:
+                    writer.write_table(table=table.cast(target_schema=schema), row_group_size=table.num_rows)
+                summary_rows.append(summary)
 
         if os.path.isdir(s=args.output):
             shutil.rmtree(path=args.output)
@@ -110,15 +92,17 @@ if __name__ == "__main__":
         assert (summary_data["Sample"].tolist() == samples), "Cell order changed!!"
         summary_data["pooled_beta"] = summary_data["mc"] / summary_data["depth"]
         print("Rows written:", int(summary_data["rows"].sum()), "/ Non-CG rows dropped:", int(summary_data["non_cg_rows"].sum()), "/ Cells without CG rows:", int((summary_data["rows"] == 0).sum()))
-        print("Output size (GiB):", round(number=directory_size(path=args.output) / 1024 ** 3, ndigits=3))
+        print("Output size (GiB):", round(number=os.path.getsize(filename=args.output) / 1024 ** 3, ndigits=3))
 
-    with notebook.cell(title="Check Parquet files"):
-        for individual in args.names:
-            metadata = pyarrow.parquet.ParquetFile(source=f"{args.output}/{step00.sample_column}={individual}/part-0.parquet").metadata
-            expected = summary_data.loc[(summary_data[step00.sample_column] == individual)]
-            assert (metadata.num_rows == expected["rows"].sum()), f"{individual}: row count differs!!"
-            assert (metadata.num_row_groups == (expected["rows"] > 0).sum()), f"{individual}: row group count differs!!"
-            print(individual, "rows:", metadata.num_rows, "/ row groups (cells):", metadata.num_row_groups)
+    with notebook.cell(title="Check Parquet file"):
+        metadata = pyarrow.parquet.ParquetFile(source=args.output).metadata
+        written_samples = summary_data.loc[(summary_data["rows"] > 0), "Sample"].tolist()
+        assert (metadata.num_rows == summary_data["rows"].sum()), "Row count differs!!"
+        assert (metadata.num_row_groups == len(written_samples)), "Row group count differs!!"
+        for index, sample in enumerate(iterable=written_samples):
+            statistics = metadata.row_group(i=index).column(i=0).statistics
+            assert (statistics.min == sample) and (statistics.max == sample), f"Row group {index} is not {sample}!!"
+        print("Rows:", metadata.num_rows, "/ Row groups (cells):", metadata.num_row_groups)
 
     with notebook.cell(title="Summary per individual", note="Per-cell statistics of the rows written; pooled_beta = sum(mc) / sum(Depth) over all rows of a cell."):
         print(summary_data.groupby(by=step00.sample_column, sort=False)[["rows", "depth", "pooled_beta"]].describe().T)
@@ -127,4 +111,3 @@ if __name__ == "__main__":
         print(pandas.read_parquet(path=args.output, filters=[("Sample", "==", samples[0])]).head(n=10))
 
     notebook.write_pdf(path=args.output)
-

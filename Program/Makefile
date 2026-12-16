@@ -159,6 +159,9 @@ step04: $(addprefix Output/04_Downsampling/,$(addsuffix .tsv.gz,$(CLONE_DATASETS
 Output/05_Global_methylation:
 	mkdir -p $@
 
+Output/05_Global_methylation/Figures:
+	mkdir -p $@
+
 Output/05_Global_methylation/Darlin.parquet: Python/region_methylation.py Output/01_Scanpy_import/Darlin.h5ad | Output/05_Global_methylation
 	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
 
