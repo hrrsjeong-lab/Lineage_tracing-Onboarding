@@ -172,7 +172,7 @@ Output/05_Global_methylation/Test.parquet: Python/subsample_parquet.py Output/05
 	$(SLURM) $(PYTHON) $(abspath $^ $@) --fraction 0.001 --seed 42 $(LOGGING)
 
 Output/05_Global_methylation/Figures/%.zip: Python/draw_methylation.py Output/05_Global_methylation/%.parquet | Output/05_Global_methylation/Figures
-	$(SLURM) $(PYTHON) $(abspath $^ $@) $(LOGGING)
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --cpus $(CPUS) $(LOGGING)
 
 step05: $(addprefix Output/05_Global_methylation/,$(addsuffix .parquet,$(DATASETS))) $(addprefix Output/05_Global_methylation/Figures/,$(addsuffix .zip,$(DATASETS)))
 .PHONY: step05
