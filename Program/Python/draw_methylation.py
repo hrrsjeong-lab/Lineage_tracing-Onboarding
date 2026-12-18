@@ -8,8 +8,11 @@ import tempfile
 import typing
 import zipfile
 
+import anndata
 import matplotlib
 import matplotlib.colors
+import matplotlib.figure
+import matplotlib.patches
 import matplotlib.pyplot
 import numpy
 import pandas
@@ -53,10 +56,35 @@ def correlation_linkage(data: pandas.DataFrame) -> numpy.ndarray:
     return scipy.cluster.hierarchy.linkage(y=scipy.spatial.distance.squareform(X=distance, checks=False), method="average")
 
 
+def draw_heatmap(data: pandas.DataFrame, title: str, row_colors: pandas.Series, palette: typing.Dict[str, str], row_linkage: typing.Optional[numpy.ndarray] = None, pad: float = 0.01) -> matplotlib.figure.Figure:
+    g = seaborn.clustermap(data=data, figsize=(32, 18), row_linkage=row_linkage, row_colors=row_colors, row_cluster=(row_linkage is not None), col_cluster=False, vmin=0.0, vmax=1.0, cmap="Reds", xticklabels=False, yticklabels=False, dendrogram_ratio=(0.2, 0.01))
+    g.ax_heatmap.set_facecolor(color=step00.missing_color)
+    g.ax_heatmap.set_xlabel(xlabel="Position in chromosome")
+    g.ax_row_colors.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
+    title_text = g.figure.suptitle(t=title)
+    legend = g.figure.legend(handles=[matplotlib.patches.Patch(facecolor=color, edgecolor="none", label=label) for label, color in palette.items()], title=row_colors.name, loc="center right", bbox_to_anchor=(1.0 - pad, 0.5), fontsize=matplotlib.rcParams["ytick.labelsize"], title_fontsize=matplotlib.rcParams["axes.labelsize"], frameon=False)
+
+    renderer = g.figure.canvas.get_renderer()
+    to_figure = g.figure.transFigure.inverted()
+    heatmap_box = g.ax_heatmap.get_position()
+    g.ax_cbar.set_position(pos=[pad, heatmap_box.y0, pad, heatmap_box.height * 0.3])
+    left = g.ax_cbar.get_tightbbox(renderer=renderer).transformed(transform=to_figure).x1 + pad
+    top = title_text.get_window_extent(renderer=renderer).transformed(transform=to_figure).y0 - pad
+    right = legend.get_window_extent(renderer=renderer).transformed(transform=to_figure).x0 - (g.ax_heatmap.get_tightbbox(renderer=renderer).transformed(transform=to_figure).x1 - heatmap_box.x1) - pad
+    bottom = heatmap_box.y0 - g.ax_heatmap.get_tightbbox(renderer=renderer).transformed(transform=to_figure).y0 + pad
+    assert (left < right) and (bottom < top), "No room left for the heatmap!!"
+
+    g.gs.update(left=left, right=right, bottom=bottom, top=top)
+    heatmap_box = g.ax_heatmap.get_position()
+    g.ax_cbar.set_position(pos=[pad, heatmap_box.y1 - heatmap_box.height * 0.3, pad, heatmap_box.height * 0.3])
+    return g.figure
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
 
     parser.add_argument("input", help="Input Parquet file from Step 05", type=str)
+    parser.add_argument("obs", help="AnnData file from Step 01 whose obs gives the individual of each cell (Mice.h5ad for Mice and Test)", type=str)
     parser.add_argument("output", help="Output ZIP file", type=str)
     parser.add_argument("--window", help="Window size (bp) of the beta matrix", type=int, default=10 ** 6)
     parser.add_argument("--min-fraction", help="Keep windows observed in at least this fraction of cells", type=float, default=0.1)
@@ -69,11 +97,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     step00.check_suffix(filename=args.input, suffixes={".parquet"})
+    step00.check_suffix(filename=args.obs, suffixes={".h5ad"})
     step00.check_suffix(filename=args.output, suffixes={".zip"})
     step00.check_cpus(cpus=args.cpus)
     assert (args.window > 0) and (0.0 <= args.min_fraction <= 1.0) and (args.max_gib > 0) and (args.min_windows >= 1), "Invalid --window, --min-fraction, --max-gib or --min-windows!!"
 
-    notebook = notebook_pdf.Notebook(title="Draw methylation", script=__file__, packages=("pandas", "pyarrow"))
+    notebook = notebook_pdf.Notebook(title="Draw methylation", script=__file__, packages=("anndata", "matplotlib", "numpy", "pandas", "pyarrow", "scipy", "seaborn"))
 
     with notebook.cell(title="Aggregate Parquet file by window", note=f"One row per CpG (Mice, Test) or per covered region (Darlin) in each cell. The file is never loaded as a whole. Row groups (one cell each in Step 05 outputs) are read one at a time by {args.cpus} processes and reduced to one row per (Sample, Chromosome, {args.window} bp window) with sum(Beta x Depth), sum(Depth) and max(Beta); rows without Depth (Darlin) get weight 1. Partial rows of a cell split over row groups are then added up, so the result does not depend on the row-group layout. Memory scales with cell-window pairs, not with CpG rows."):
         parquet_file = pyarrow.parquet.ParquetFile(source=args.input)
@@ -97,10 +126,16 @@ if __name__ == "__main__":
         print("Cell-window pairs:", len(window_data), "/ Memory (GiB):", round(number=window_data.memory_usage(deep=True).sum() / 1024 ** 3, ndigits=3))
         print(window_data)
 
-    with notebook.cell(title="Row colors and chromosomes", note="The strip beside each heatmap colors a cell by its name up to the last '-'; a name without '-' loses only its last character. Colors come in order from matplotlib XKCD_COLORS (949 colors) and repeat after that."):
-        sample_list = sorted(set(map(lambda x: x[:x.rfind("-")], cell_list)))
-        sample_palette = dict(zip(sample_list, itertools.cycle(matplotlib.colors.XKCD_COLORS)))
-        print("Sample", len(sample_list))
+    with notebook.cell(title="Row colors and chromosomes", note=f"The strip beside each heatmap colors a cell by obs['{step00.sample_column}'] of {os.path.basename(p=args.obs)}, matched by cell name. Colors come from matplotlib TABLEAU_COLORS in sorted order; a cell missing from that file is NA ({step00.missing_color})."):
+        input_adata = anndata.read_h5ad(filename=args.obs, backed="r")
+        assert (step00.sample_column in input_adata.obs.columns), f"{step00.sample_column} is not in obs of {args.obs}!!"
+        individual_data = input_adata.obs[step00.sample_column].astype(dtype=str).reindex(index=cell_list).fillna(value="NA")
+        input_adata.file.close()
+
+        individual_list = sorted(set(individual_data) - {"NA"}) + (["NA"] if (individual_data == "NA").any() else [])
+        individual_palette = {individual: (step00.missing_color if (individual == "NA") else color) for individual, color in zip(individual_list, itertools.cycle(matplotlib.colors.TABLEAU_COLORS))}
+        row_colors = pandas.Series(data=individual_data.map(arg=individual_palette).to_numpy(), index=pandas.Index(data=cell_list, name="Sample"), name=step00.sample_column)
+        print(individual_data.value_counts(sort=False).reindex(index=individual_list))
 
         chromosome_list = sorted(window_data["Chromosome"].cat.categories.astype(dtype=str))
         print("Chromosome", len(chromosome_list), chromosome_list)
@@ -138,27 +173,23 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         figure_list: typing.List[str] = list()
 
-        with notebook.cell(title="Clustered heatmaps per chromosome", note=f"One figure per chromosome with at least {args.min_windows} kept windows (with 1 window r is undefined for every pair and with 2 windows r can only be -1, 0 or +1). Columns are the kept windows in genomic order. Rows are ordered by UPGMA (average linkage) on 1 - r, where r is the correlation over the windows observed in both cells after each cell is centered by the mean of its own observed windows (as in MethylTree correlation_fast); a pair without a shared window gets r = 0. Tied distances, common when cells share few windows, make the order inside those ties arbitrary. Color scale 0 to 1 (vmin and vmax are fixed, so robust has no effect). {step00.missing_color}: no row of the cell in the window. The strip shows the row-color group of each cell."):
-            for chromosome in tqdm.tqdm(iterable=beta_data.columns.get_level_values(level="Chromosome").unique(), postfix=step00.main_file()):
+        with notebook.cell(title="Windows per chromosome", note=f"Each heatmap below is one figure in its own cell. Columns are the kept windows of the chromosome in genomic order; x is the position in the chromosome (tick labels hidden). Color scale 0 to 1. {step00.missing_color}: no row of the cell in the window. Clustered heatmaps: rows are ordered by UPGMA (average linkage) on 1 - r, where r is the correlation over the windows observed in both cells after each cell is centered by the mean of its own observed windows (as in MethylTree correlation_fast); a pair without a shared window gets r = 0. Tied distances, common when cells share few windows, make the order inside those ties arbitrary. A chromosome with fewer than {args.min_windows} kept windows has no clustered heatmap (with 1 window r is undefined for every pair and with 2 windows r can only be -1, 0 or +1). Sorted heatmaps: no clustering; rows are sorted by their values in the windows from left to right (ascending), so the first window decides and later windows only break ties, including ties among cells missing the earlier windows; a missing value sorts after all values of its window."):
+            window_counts = beta_data.columns.get_level_values(level="Chromosome").value_counts(sort=False)
+            clustered_chromosomes = window_counts.index[window_counts >= args.min_windows].tolist()
+            print(window_counts.to_string())
+            print("Clustered:", len(clustered_chromosomes), "/ Without clustered heatmap:", window_counts.index[window_counts < args.min_windows].tolist())
+
+        for chromosome in tqdm.tqdm(iterable=clustered_chromosomes, postfix=step00.main_file()):
+            with notebook.cell(title=f"Clustered heatmap: {chromosome}", note=f"{beta_data.shape[0]} cells x {window_counts[chromosome]} windows. Rows ordered by UPGMA on 1 - r (see Windows per chromosome)."):
                 drawing_data = beta_data.loc[:, chromosome]
-                print(chromosome, "/ Windows:", drawing_data.shape[1])
-                if drawing_data.shape[1] < args.min_windows:
-                    print("Skip", chromosome, f"(fewer than --min-windows {args.min_windows})")
-                    continue
+                step00.save_figure(fig=draw_heatmap(data=drawing_data, title=chromosome, row_colors=row_colors, palette=individual_palette, row_linkage=correlation_linkage(data=drawing_data)), name=f"{directory}/{chromosome}-dendrogram", figure_list=figure_list)
 
-                g = seaborn.clustermap(data=drawing_data, figsize=(32, 18), row_linkage=correlation_linkage(data=drawing_data), row_colors=[sample_palette[sample[:sample.rfind("-")]] for sample in drawing_data.index], row_cluster=True, col_cluster=False, vmin=0.0, vmax=1.0, cmap="Reds", robust=True, xticklabels=False, yticklabels=False, dendrogram_ratio=(0.2, 0.01))
-                g.ax_heatmap.set_facecolor(color=step00.missing_color)
-
-                step00.save_figure(fig=g.figure, name=f"{directory}/{chromosome}-dendrogram", figure_list=figure_list)
-        with notebook.cell(title="Sorted heatmaps per chromosome", note=f"Same matrix, colors and strip as above without clustering. Rows are sorted by their values in the windows from left to right (ascending): the first window decides and later windows only break ties, including ties among cells missing the earlier windows. A missing value sorts after all values of its window. {step00.missing_color}: no row of the cell in the window."):
-            for chromosome in tqdm.tqdm(iterable=beta_data.columns.get_level_values(level="Chromosome").unique(), postfix=step00.main_file()):
+        for chromosome in tqdm.tqdm(iterable=window_counts.index, postfix=step00.main_file()):
+            with notebook.cell(title=f"Sorted heatmap: {chromosome}", note=f"{beta_data.shape[0]} cells x {window_counts[chromosome]} windows. Rows sorted by window values from left to right (see Windows per chromosome)."):
                 drawing_data = beta_data.loc[:, chromosome]
                 drawing_data = drawing_data.sort_values(by=list(drawing_data.columns), axis="index")
+                step00.save_figure(fig=draw_heatmap(data=drawing_data, title=chromosome, row_colors=row_colors, palette=individual_palette), name=f"{directory}/{chromosome}-sort", figure_list=figure_list)
 
-                g = seaborn.clustermap(data=drawing_data, figsize=(32, 18), row_colors=[sample_palette[sample[:sample.rfind("-")]] for sample in drawing_data.index], row_cluster=False, col_cluster=False, vmin=0.0, vmax=1.0, cmap="Reds", robust=True, xticklabels=False, yticklabels=False, dendrogram_ratio=(0.2, 0.01))
-                g.ax_heatmap.set_facecolor(color=step00.missing_color)
-
-                step00.save_figure(fig=g.figure, name=f"{directory}/{chromosome}-sort", figure_list=figure_list)
         with notebook.cell(title="Save"):
             with zipfile.ZipFile(file=args.output, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zip_file:
                 for figure in tqdm.tqdm(iterable=figure_list, postfix=step00.main_file()):
