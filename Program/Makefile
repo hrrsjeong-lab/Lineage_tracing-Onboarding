@@ -41,7 +41,7 @@ LOGGING = 1>$(abspath $@).log 2>&1 $(call notify_fail,$(abspath $@).log)
 LOGGING_DIR = 1>$(abspath $(@D)).log 2>&1 $(call notify_fail,$(abspath $(@D)).log)
 LOGGING_TEE = 2>&1 | tee $(abspath $@).log
 
-all: test optimal step01 step02 step03 step04 step05
+all: test optimal step01 step02 step03 step04 step05 step06
 	@date | mail -s "[$(PROJECT)] Making $@ has been finished on $(shell hostname)" "$(MAIL)"
 .PHONY: all
 
@@ -179,3 +179,28 @@ Output/05_Global_methylation/Figures/%.zip: Python/draw_methylation.py Output/05
 
 step05: $(addprefix Output/05_Global_methylation/,$(addsuffix .parquet,$(DATASETS))) $(addprefix Output/05_Global_methylation/Figures/,$(addsuffix .zip,$(DATASETS)))
 .PHONY: step05
+
+
+# Step 06 (Region selection)
+Output/06_Region_selection:
+	mkdir -p $@
+
+Output/06_Region_selection/MethylTree:
+	mkdir -p $@
+
+Output/06_Region_selection/Test.%.h5ad: Python/select_regions.py Output/01_Scanpy_import/Test.h5ad | Output/06_Region_selection
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --method $(word 1,$(subst ., ,$*)) --k $(word 2,$(subst ., ,$*)) $(LOGGING)
+
+Output/06_Region_selection/Darlin.%.h5ad: Python/select_regions.py Output/01_Scanpy_import/Darlin.h5ad | Output/06_Region_selection
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --method $(word 1,$(subst ., ,$*)) --k $(word 2,$(subst ., ,$*)) $(LOGGING)
+
+Output/06_Region_selection/Mice.%.h5ad: Python/select_regions.py Output/01_Scanpy_import/Mice.h5ad | Output/06_Region_selection
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --method $(word 1,$(subst ., ,$*)) --k $(word 2,$(subst ., ,$*)) $(LOGGING)
+
+Output/06_Region_selection/MethylTree/%.h5ad: Python/run_methyltree.py Output/06_Region_selection/%.h5ad | Output/06_Region_selection/MethylTree
+	$(SLURM) $(PYTHON) $(abspath $^ $@) --clone "$(CLONE_$(firstword $(subst ., ,$*)))" --exclude $(EXCLUDE_ExcludeSex) $(LOGGING)
+
+step06-test: $(call product,Output/06_Region_selection/Test Output/06_Region_selection/MethylTree/Test,$(addsuffix .h5ad,variance.1000 random.1000))
+step06-optimal: $(call product,Output/06_Region_selection/$(OPTIMAL) Output/06_Region_selection/MethylTree/$(OPTIMAL),$(addsuffix .h5ad,$(call product,variance random,5000 10000 20000 50000)))
+step06: $(call product,$(addprefix Output/06_Region_selection/,$(CLONE_DATASETS)) $(addprefix Output/06_Region_selection/MethylTree/,$(CLONE_DATASETS)),$(addsuffix .h5ad,$(call product,variance random,5000 10000 20000 50000)))
+.PHONY: step06-test step06-optimal step06
